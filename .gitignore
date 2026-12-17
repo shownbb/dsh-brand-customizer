@@ -1,0 +1,14 @@
+# The bundle is installed from this directory (linked locally, cloned from
+# Git when published), so everything it needs at runtime must be committed —
+# including vendor/node_modules, which carries the two MIT libraries the Host
+# half imports. The rules below are anchored to the repository root for that
+# reason: a bare `node_modules/` would swallow the vendored runtime too.
+/node_modules/
+
+# Local tooling noise
+*.log
+.tmp-*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

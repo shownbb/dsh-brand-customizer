@@ -1,0 +1,4 @@
+- insert:
+    - id: brand-customizer
+      name: '@local/dsh-brand-customizer'
+      config: {}

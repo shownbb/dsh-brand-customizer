@@ -1,0 +1,44 @@
+{
+  "name": "@local/dsh-brand-customizer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Customize DeepSeek Harness branding with a preview before anything is saved: sidebar and blank-home logos, the brand word (letters only) and its suffix, the blank-home headline, the browser tab title and icon, and the desktop tray and shortcut icons.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shownbb/dsh-brand-customizer.git"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-bundle",
+    "branding",
+    "customization",
+    "logo"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "client.js", "cordis.patch.yml", "locale/*.json", "README.md", "LICENSE", "icon.svg", "vendor"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  }
+}
