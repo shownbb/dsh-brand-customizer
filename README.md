@@ -5,6 +5,29 @@
 Replaces the DeepSeek Harness brand surfaces with your own logo and text, and
 lets you preview every change on the live interface before it is saved.
 
+## Install
+
+Requires DeepSeek Harness `^0.3.0-rc.2`. No build step, no dependencies.
+
+1. Open **Plugins** → **Add plugin**.
+2. Paste the install spec and confirm:
+
+   ```
+   git+https://github.com/shownbb/dsh-brand-customizer.git
+   ```
+
+3. Open this bundle's page; the **Brand customizer** editor sits directly
+   below its description.
+
+Updates arrive through **Update** on the same Plugins page (Git source). If a
+local directory copy of the same package is installed first, remove that
+bundle before installing this one — the installer refuses a second copy of
+`@local/dsh-brand-customizer`.
+
+Brand values are stored in the profile, not in this package: installing,
+updating or reinstalling never loses them, and a fresh install shows the
+shipped DeepSeek Harness brand until you apply your own.
+
 ## What it changes
 
 | Surface | Field |
@@ -93,6 +116,23 @@ you clear them with **Restore default**.
 ## 中文说明
 
 把 DeepSeek Harness 的品牌换成你自己的 Logo 与文字，并在正式保存前先在真实界面上预览效果。
+
+### 安装
+
+需要 DeepSeek Harness `^0.3.0-rc.2`；无需构建、无依赖。
+
+1. 打开 **插件** → **添加插件**。
+2. 粘贴安装规格并确认：
+
+   ```
+   git+https://github.com/shownbb/dsh-brand-customizer.git
+   ```
+
+3. 打开本插件详情页，描述下方就是「品牌定制」编辑区。
+
+更新：同一插件页对本 bundle 提供 **更新**（Git 来源）。若先装过同名的本地目录版本，请先移除那个 bundle——安装器拒绝同名的第二份 `@local/dsh-brand-customizer`。
+
+品牌配置保存在 profile 里、不在本包内：安装、更新、重装都不会丢配置；全新安装在你应用自己的品牌之前，显示的是官方 DeepSeek Harness 品牌。
 
 ### 可修改的位置
 
