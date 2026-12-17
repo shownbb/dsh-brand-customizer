@@ -273,7 +273,14 @@ export function shortcutScript(options) {
     '    $link.Save()',
     '    if (-not [string]::IsNullOrWhiteSpace($name) -and [IO.Path]::GetFileNameWithoutExtension($file) -ine $name) {',
     '      $newFile = $name + \'.lnk\'',
-    '      if (-not (Test-Path (Join-Path $dir $newFile))) { Rename-Item -LiteralPath $path -NewName $newFile | Out-Null }',
+    '      $newPath = Join-Path $dir $newFile',
+    '      if (Test-Path $newPath) {',
+    // A leftover with no target is useless and would block the rename forever;
+    // only such a broken file is removed, never one that still points somewhere.
+    '        $existing = $sh.CreateShortcut($newPath)',
+    '        if ([string]::IsNullOrWhiteSpace([string]$existing.TargetPath)) { Remove-Item -LiteralPath $newPath -Force | Out-Null }',
+    '      }',
+    '      if (-not (Test-Path $newPath)) { Rename-Item -LiteralPath $path -NewName $newFile | Out-Null }',
     '    }',
     '  } else {',
     '    $entry = $map[$dir]',
@@ -540,6 +547,26 @@ function padProduct(text, width) {
 }
 
 /**
+ * Run one synchronous block with Electron's asar interception switched off.
+ *
+ * The host process runs under Electron, whose fs shim treats any path
+ * containing `.asar` as an archive and fails to open it as a plain file — the
+ * reason the shell's product name never changed. Every operation here is
+ * synchronous, so no other code can observe the flag while it is set.
+ * @param operation - the block to run.
+ * @returns whatever the block returns.
+ */
+function withRawAsar(operation) {
+  const previous = process.noAsar
+  process.noAsar = true
+  try {
+    return operation()
+  } finally {
+    process.noAsar = previous
+  }
+}
+
+/**
  * Replace the shell's product name — the text behind the tray tooltip, the
  * welcome window and the About box — with the configured brand.
  *
@@ -552,6 +579,15 @@ function padProduct(text, width) {
  * @param log - one-line reporter for the outcome.
  */
 export function syncShellProduct(config, log) {
+  withRawAsar(() => applyShellProduct(config, log))
+}
+
+/**
+ * The body of {@link syncShellProduct}, run with asar interception off.
+ * @param config - this entry's volatile configuration.
+ * @param log - one-line reporter for the outcome.
+ */
+function applyShellProduct(config, log) {
   const wanted = String(config.shellProduct.get() ?? '').trim()
   const asar = shellAsarPath()
   if (asar === null) return
@@ -641,6 +677,14 @@ export function syncShellProduct(config, log) {
  * @param log - one-line reporter for the outcome.
  */
 export function restoreShellProduct(log) {
+  withRawAsar(() => applyShellProductRestore(log))
+}
+
+/**
+ * The body of {@link restoreShellProduct}, run with asar interception off.
+ * @param log - one-line reporter for the outcome.
+ */
+function applyShellProductRestore(log) {
   const asar = shellAsarPath()
   if (asar === null) return
   const record = path.join(path.dirname(asar), SHELL_RECORD)
