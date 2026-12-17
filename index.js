@@ -255,7 +255,12 @@ export function shortcutScript(options) {
     '    $matched += $_.FullName',
     '  }',
     '}',
+    // Renaming is only safe when the folder holds a single matched shortcut:
+    // two of them would end up competing for one name.
+    '$counts = @{}',
+    'foreach ($p in $matched) { $d = [IO.Path]::GetDirectoryName($p); $counts[$d] = 1 + [int]$counts[$d] }',
     '$changed = 0',
+    '$renamed = 0',
     'foreach ($path in $matched) {',
     '  $link = $sh.CreateShortcut($path)',
     '  $dir = [IO.Path]::GetDirectoryName($path)',
@@ -280,14 +285,16 @@ export function shortcutScript(options) {
     '        $existing = $sh.CreateShortcut($newPath)',
     '        if ([string]::IsNullOrWhiteSpace([string]$existing.TargetPath)) { Remove-Item -LiteralPath $newPath -Force | Out-Null }',
     '      }',
-    '      if (-not (Test-Path $newPath)) { Rename-Item -LiteralPath $path -NewName $newFile | Out-Null }',
+    '      if ($counts[$dir] -eq 1 -and -not (Test-Path $newPath)) { Rename-Item -LiteralPath $path -NewName $newFile | Out-Null; $renamed++ }',
     '    }',
     '  } else {',
     '    $entry = $map[$dir]',
     '    if ($null -ne $entry -and $entry -isnot [string]) {',
     '      $link.IconLocation = [string]$entry.icon',
     '      $link.Save()',
-    '      if ([IO.Path]::GetFileName($path) -ine [string]$entry.name) { Rename-Item -LiteralPath $path -NewName ([string]$entry.name) | Out-Null }',
+    // Only rename back when the folder held one shortcut, matching the set
+    // path: with two, renaming both to one recorded name would collide.
+    '      if ($counts[$dir] -eq 1 -and [IO.Path]::GetFileName($path) -ine [string]$entry.name) { Rename-Item -LiteralPath $path -NewName ([string]$entry.name) | Out-Null }',
     '    } else {',
     '      $link.IconLocation = "$exe,0"',
     '      $link.Save()',
@@ -295,10 +302,12 @@ export function shortcutScript(options) {
     '  }',
     '  $changed++',
     '}',
+    // Always persist on set: a record left in the older string-valued format is
+    // rewritten into the current one (or cleared) the moment anything matches.
     'if ($mode -eq \'set\') {',
-    '  if ($map.Count -gt 0) { [pscustomobject]$map | ConvertTo-Json -Depth 4 | Set-Content -Path $record -Encoding UTF8 }',
+    '  [pscustomobject]$map | ConvertTo-Json -Depth 4 | Set-Content -Path $record -Encoding UTF8',
     '} elseif (Test-Path $record) { Remove-Item -Path $record -Force }',
-    'Write-Output "shortcuts=$changed"',
+    'Write-Output ("shortcuts=" + $changed + " renamed=" + $renamed)',
   ].join('\n')
 }
 
@@ -482,7 +491,9 @@ function asarValidationEnabled(exePath) {
       carry = hay.subarray(Math.max(0, hay.length - (marker.length - 1)))
       pos += len
     }
-    return false
+    // No fuse block at all: this is not a build this code recognises, so
+    // refuse rather than assume validation is off and risk an unbootable app.
+    return null
   } catch (_error) {
     return null
   } finally {
@@ -750,6 +761,26 @@ export function restoreDesktopArtwork(log) {
 }
 
 /**
+ * The desktop and shell values this process last pushed through. A form write
+ * that changes none of them must not spawn PowerShell or touch the archive
+ * again — otherwise every save costs a full shortcut scan for nothing.
+ */
+let applied = null
+
+/**
+ * Read the three values the desktop work depends on.
+ * @param config - this entry's volatile configuration.
+ * @returns the current desktop and shell settings.
+ */
+function currentDesktopValues(config) {
+  return {
+    desktopIcon: String(config.desktopIcon.get() ?? ''),
+    shortcutName: String(config.shortcutName.get() ?? ''),
+    shellProduct: String(config.shellProduct.get() ?? ''),
+  }
+}
+
+/**
  * Install the index rewrite, the desktop artwork synchronisation, and the
  * matching restore on unload.
  * @param ctx - this plugin's context.
@@ -763,17 +794,29 @@ export function apply(ctx, config) {
   }
   syncDesktopIcon(config, log)
   syncShellProduct(config, log)
+  applied = currentDesktopValues(config)
   // Disabling or removing the bundle disposes this context, so the tray icon,
   // the About artwork, every shortcut and the shell's own product name go back
   // to the shipped values here instead of staying custom with nothing left to
   // change them.
   ctx.effect(() => () => restoreDesktopArtwork(log))
-  // Every form write to this entry announces itself, so an applied icon lands
-  // without waiting for the next restart of the plugin.
+  // Every form write to this entry announces itself. Only the parts whose
+  // value actually changed do work again: an unrelated save must not spawn
+  // PowerShell or rewrite the archive.
   ctx.effect(() => ctx.on('settings/document-updated', (ns) => {
     if (ns !== ENTRY_ID) return
-    syncDesktopIcon(config, log)
-    syncShellProduct(config, log)
+    const next = currentDesktopValues(config)
+    const previous = applied
+    applied = next
+    if (previous === null) {
+      syncDesktopIcon(config, log)
+      syncShellProduct(config, log)
+      return
+    }
+    if (next.desktopIcon !== previous.desktopIcon || next.shortcutName !== previous.shortcutName) {
+      syncDesktopIcon(config, log)
+    }
+    if (next.shellProduct !== previous.shellProduct) syncShellProduct(config, log)
   }))
   const web = ctx.get('webServer')
   if (web !== undefined && typeof web.tapIndex === 'function') {

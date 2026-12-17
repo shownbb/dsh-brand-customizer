@@ -174,27 +174,27 @@ window.__ModuleLoader__.load({
       };
     }
 
-    /** Put the captured title and icon links back. */
-    function applyBaseline() {
+    /** Put the captured icon links back; the title is owned by the window-title sync. */
+    function restoreTabIcons() {
       if (baseline === null) return;
-      document.title = baseline.title;
       for (const { link, href } of baseline.icons) if (href !== null) link.setAttribute('href', href);
     }
 
     /**
-     * Show one set of tab values: the configured title and icon when either is
-     * set, the captured baseline when neither is. Driven by the effective
-     * values, so a preview, an apply and a restore all land on the same code.
-     * @param values - the title and icon the tab should show now.
+     * Show the configured tab icon, or the captured baseline when none is set.
+     * Driven by the effective values, so a preview, an apply and a restore all
+     * land on the same code. The title is deliberately left to the window-title
+     * sync below — one writer per surface keeps them from fighting.
+     * @param values - the tab values in force now.
      */
     function syncTab(values) {
-      if (!values.title && !values.favicon) {
-        applyBaseline();
-        return;
+      if (values.favicon) {
+        captureBaseline();
+        for (const { link } of baseline.icons) link.setAttribute('href', values.favicon);
+      } else {
+        restoreTabIcons();
       }
-      captureBaseline();
-      document.title = values.title || baseline.title;
-      for (const { link, href } of baseline.icons) link.setAttribute('href', values.favicon || href);
+      syncWindowTitle();
     }
 
     /* ------------------------------------------------- window / taskbar title */
@@ -206,6 +206,8 @@ window.__ModuleLoader__.load({
     let shippedTitle = null;
     /** Set while the title observer runs, so a disabled sync can be detected. */
     let titleSyncing = false;
+    /** Set when this plugin writes the title itself, so its own write is not "corrected". */
+    let ourTitleWrite = false;
 
     /**
      * Resolve the shipped product title once.
@@ -216,7 +218,11 @@ window.__ModuleLoader__.load({
       try {
         const heading = document.querySelector('title');
         const original = heading === null ? null : heading.getAttribute('data-dsh-brand-original');
-        shippedTitle = original !== null && original.trim() !== '' ? original : document.title;
+        const raw = original !== null && original.trim() !== '' ? original : document.title;
+        // A late activation can catch `session — product`; only the part after
+        // the last separator is the product wording this plugin swaps.
+        const at = raw.lastIndexOf(' — ');
+        shippedTitle = at === -1 ? raw : raw.slice(at + 3);
       } catch (_error) {
         shippedTitle = document.title;
       }
@@ -224,44 +230,68 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Split a projected title into its session part and its product part.
+     * @param current - the document title.
+     * @returns the head (empty when there is no session) and the product.
+     */
+    function splitTitle(current) {
+      const at = current.lastIndexOf(' — ');
+      return at === -1 ? { head: '', product: current } : { head: current.slice(0, at), product: current.slice(at + 3) };
+    }
+
+    /**
+     * Write the title as this plugin. The flag tells the observer the next
+     * mutation is ours, so a title this plugin set is never corrected back —
+     * which is what keeps the page-title field working while the window switch
+     * is off, without ever touching the session part.
+     * @param text - the title to set.
+     */
+    function setTitle(text) {
+      if (document.title === text) return; // no mutation, so no flag left behind
+      ourTitleWrite = true;
+      document.title = text;
+    }
+
+    /**
      * Rewrite the shell's own title projection — `dsh-client-ui-layout` sets
      * `document.title` to `session — productTitle` after this plugin's index
      * rewrite, which is what the window caption, the taskbar hover text and
-     * the tab all show. The session part is kept; only the product wording is
-     * swapped for the configured title, and switching the option off puts the
-     * shipped wording back.
+     * the tab all show. Only the product wording is swapped, so a session whose
+     * own title happens to contain the custom text is never corrupted. The bare
+     * title always carries the custom text; a session title keeps the shipped
+     * wording unless the switch asks for the replacement there too.
      */
     function syncWindowTitle() {
       if (!titleSyncing) return;
       const values = view.effective;
       const custom = typeof values.title === 'string' ? values.title.trim() : '';
       const shipped = readShippedTitle();
-      const current = document.title;
-      if (custom === '') return;
-      if (values.syncTitle === false) {
-        if (current !== shipped && current.includes(custom)) document.title = current.split(custom).join(shipped);
-        return;
-      }
-      // Already ours: either the bare custom title or a session in front of it.
-      if (current === custom || current.endsWith(` — ${custom}`)) return;
-      if (shipped !== '' && current.includes(shipped)) document.title = current.split(shipped).join(custom);
-      else document.title = custom;
+      const { head, product } = splitTitle(document.title);
+      const inSession = head !== '';
+      const want = inSession && values.syncTitle === false
+        ? shipped
+        : (custom !== '' ? custom : shipped);
+      if (product === want) return;
+      setTitle(head === '' ? want : `${head} — ${want}`);
     }
 
     /**
-     * Put the shipped wording back wherever this plugin's title sits, keeping
-     * any session title in front. Runs when the plugin unloads, so disabling
-     * it leaves the window, taskbar and tab exactly as DSH had them.
+     * Put the shipped wording back and drop the custom tab icon, keeping any
+     * session title in front. Runs when the plugin unloads, so disabling it
+     * leaves the window, taskbar and tab exactly as DSH had them.
      */
     function restoreShippedTitle() {
       try {
         const shipped = readShippedTitle();
-        let current = document.title;
-        for (const custom of [view.committed.title, view.draft.title]) {
-          const text = typeof custom === 'string' ? custom.trim() : '';
-          if (text !== '' && current.includes(text)) current = current.split(text).join(shipped);
+        const { head, product } = splitTitle(document.title);
+        const customs = [view.committed.title, view.draft.title]
+          .map((value) => (typeof value === 'string' ? value.trim() : ''));
+        if (product !== shipped && customs.includes(product)) {
+          setTitle(head === '' ? shipped : `${head} — ${shipped}`);
         }
-        if (current !== document.title) document.title = current;
+        // The tab icon goes back with the wording: custom branding with
+        // nothing left to change it would outlive the bundle.
+        restoreTabIcons();
       } catch (_error) { /* the document may already be gone */ }
     }
 
@@ -276,7 +306,13 @@ window.__ModuleLoader__.load({
         if (heading === null || typeof MutationObserver === 'undefined') return () => {};
         readShippedTitle();
         titleSyncing = true;
-        const observer = new MutationObserver(() => syncWindowTitle());
+        const observer = new MutationObserver(() => {
+          if (ourTitleWrite) {
+            ourTitleWrite = false;
+            return;
+          }
+          syncWindowTitle();
+        });
         observer.observe(heading, { childList: true, characterData: true, subtree: true });
         syncWindowTitle();
         return () => {
@@ -525,13 +561,14 @@ window.__ModuleLoader__.load({
       'field.desktopIcon': '桌面 / 托盘图标文件',
       'field.shortcutName': '快捷方式名称（桌面 + 开始菜单）',
       'placeholder.shortcutName': '留空则跟随页面标题',
+      'placeholder.shortcutNameNoIcon': '先设置桌面图标才能改名',
       'suffix.original': '原版 HARNESS 徽标（字体与背景与原版一致）',
       'suffix.text': '纯文字',
       'suffix.pill': '带背景文字',
       'suffix.none': '不显示',
       'field.title': '页面标题',
-      'field.syncTitle': '同步修改窗口标题与任务栏文字（替换 DeepSeek Harness 字样）',
-      'hint.syncTitle': '开启后，页面标题会替换窗口标题、任务栏悬停提示与标签页里的 DeepSeek Harness 字样，且保留前面的会话标题；关闭则恢复 DSH 默认行为。',
+      'field.syncTitle': '会话标题里也替换产品名（DeepSeek Harness 字样）',
+      'hint.syncTitle': '自定义标题始终显示在标签页和无会话的窗口标题里。勾选后，打开会话时窗口标题与任务栏悬停文字中的 DeepSeek Harness 字样也会换成自定义标题（会话名保留在前面）；不勾选则会话标题保持 DSH 默认字样。',
       'placeholder.brandName': '例如：DeepSeek',
       'placeholder.title': '留空则使用默认标题',
       'action.preview': '预览效果',
@@ -553,8 +590,8 @@ window.__ModuleLoader__.load({
       'desktop.none': '未配置：使用安装目录原图标',
       'section.shell': '托盘与外壳文字',
       'field.shellProduct': '托盘 / 欢迎页 / 关于 里的产品名',
-      'placeholder.shellProduct': '留空保持 DeepSeek Harness',
-      'hint.shellProduct': '原位替换安装包 app.asar 里的产品名（文件大小不变、已备份可还原）：托盘悬停提示、欢迎窗口与「关于」都会跟着变；需重启 DSH 生效。外壳只允许 {max} 字节——英文约16字符、中文约5字。',
+      'placeholder.shellProduct': '留空保持当前产品名',
+      'hint.shellProduct': '原位替换安装包 app.asar 里的产品名（文件大小不变、已备份可还原）：托盘悬停提示、欢迎窗口与「关于」都会跟着变；需重启 DSH 生效。外壳只允许 {max} 字节——英文约16字符、中文约5字。写入失败只记入日志，上方状态只表示配置已保存。',
       'error.shellProductTooLong': '外壳产品名最多 {max} 字节，当前 {bytes} 字节，请缩短。',
       'hint.image': '支持 PNG、WebP、JPEG、SVG；超过 512 px 的位图会自动缩放，单张不超过 2 MB。',
       'error.imageType': '只能选择图片文件（PNG、WebP、JPEG、SVG 等）。',
@@ -591,13 +628,14 @@ window.__ModuleLoader__.load({
       'field.desktopIcon': 'Desktop and tray icon file',
       'field.shortcutName': 'Shortcut name (desktop and Start Menu)',
       'placeholder.shortcutName': 'Empty follows the page title',
+      'placeholder.shortcutNameNoIcon': 'Set a desktop icon first to rename',
       'suffix.original': 'Original HARNESS badge (font and background as shipped)',
       'suffix.text': 'Plain text',
       'suffix.pill': 'Text on a background',
       'suffix.none': 'Hidden',
       'field.title': 'Page title',
-      'field.syncTitle': 'Also change the window and taskbar title (replaces the DeepSeek Harness wording)',
-      'hint.syncTitle': 'When on, the page title replaces the DeepSeek Harness wording in the window title, the taskbar hover text and the tab, keeping any session title in front; off restores the DSH default behaviour.',
+      'field.syncTitle': 'Replace the product name in session titles too',
+      'hint.syncTitle': 'The custom title always shows on the tab and in the window title with no session open. Checked, opening a session also replaces the DeepSeek Harness wording in the window and taskbar title (the session name stays in front); unchecked, session titles keep the DSH default wording.',
       'placeholder.brandName': 'For example: DeepSeek',
       'placeholder.title': 'Empty keeps the built title',
       'action.preview': 'Preview',
@@ -619,8 +657,8 @@ window.__ModuleLoader__.load({
       'desktop.none': 'Not configured: the installed icon is in use',
       'section.shell': 'Tray and shell text',
       'field.shellProduct': 'Product name in the tray, welcome window and About box',
-      'placeholder.shellProduct': 'Empty keeps DeepSeek Harness',
-      'hint.shellProduct': 'Replaces the product name inside the installed app.asar in place — same file size, backed up and reversible — so the tray hover text, the welcome window and the About box follow. Restart DSH to see it. The shell allows {max} bytes: about 16 latin characters or 5 CJK characters.',
+      'placeholder.shellProduct': 'Empty keeps the current name',
+      'hint.shellProduct': 'Replaces the product name inside the installed app.asar in place — same file size, backed up and reversible — so the tray hover text, the welcome window and the About box follow. Restart DSH to see it. The shell allows {max} bytes: about 16 latin characters or 5 CJK characters. A failed write is logged; the status above only reports that the setting is saved.',
       'error.shellProductTooLong': 'The shell product name allows {max} bytes, this one is {bytes}; shorten it.',
       'hint.image': 'PNG, WebP, JPEG and SVG are accepted; raster images over 512 px are scaled down, up to 2 MB each.',
       'error.imageType': 'Choose an image file (PNG, WebP, JPEG, SVG, …).',
@@ -1263,8 +1301,10 @@ window.__ModuleLoader__.load({
             className: 'dshbc-focus',
             value: draft.shortcutName,
             maxLength: 80,
-            disabled: busy,
-            placeholder: t('placeholder.shortcutName'),
+            // The host only renames shortcuts when a desktop icon is configured,
+            // so the name field has no effect until one is.
+            disabled: busy || !draft.desktopIcon,
+            placeholder: t(draft.desktopIcon ? 'placeholder.shortcutName' : 'placeholder.shortcutNameNoIcon'),
             onChange: (event) => setField('shortcutName', event.target.value),
             style: FIELD_STYLE,
           })),
